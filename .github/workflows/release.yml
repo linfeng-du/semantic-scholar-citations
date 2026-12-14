@@ -2,23 +2,33 @@ name: Publish Zotero plugin
 
 on:
   push:
-    tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
 
 jobs:
   release:
-    if: github.event.created && !github.event.deleted
+    if: github.event_name == 'workflow_dispatch' || github.event.created
     runs-on: macos-15
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     permissions:
       contents: write
     steps:
+      - name: Validate release tag
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ env.TAG }}
           fetch-depth: 0
           persist-credentials: false
       - name: Check version and run tests
         run: |
-          test "$GITHUB_REF_NAME" = "v$(node -p 'require("./src/manifest.json").version')"
+          test "$TAG" = "v$(node -p 'require("./src/manifest.json").version')"
           node tests/test-matching.cjs
           node tests/test-main.cjs
           node tests/test-note-store.cjs
@@ -30,5 +40,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/semantic-scholar-citations-${GITHUB_REF_NAME#v}.xpi" \
-            --verify-tag --notes-from-tag --title "Semantic Scholar Citations ${GITHUB_REF_NAME#v}"
+          gh release create "$TAG" "dist/semantic-scholar-citations-${TAG#v}.xpi" \
+            --verify-tag --notes-from-tag --title "$TAG"
