@@ -71,10 +71,9 @@
           const span = doc.createElement("span");
           span.className = "cell " + column.className;
           const date = data.startsWith("1:") ? new Date(data.slice(2)) : null;
-          const pad = value => String(value).padStart(2, "0");
+          // Match Zotero's Date Added and Date Modified columns.
           span.textContent = date && Number.isFinite(date.getTime())
-            ? String(date.getFullYear()).padStart(4, "0") + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate())
-              + " " + pad(date.getHours()) + ":" + pad(date.getMinutes())
+            ? date.toLocaleString()
             : "";
           return span;
         }

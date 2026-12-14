@@ -2232,8 +2232,8 @@ test("Citations Updated displays existing zero and no-match records in local tim
     assert.equal(h.updatedColumn.label, "Citations Updated");
     assert.equal(h.updatedColumn.hidden, false);
     assert.equal(h.updatedColumn.sortReverse, true);
-    assert.equal(updatedDisplay(h, zero), "2026-11-13 20:08");
-    assert.equal(updatedDisplay(h, missing), "2026-06-30 20:05");
+    assert.equal(updatedDisplay(h, zero), new Date("2026-11-14T01:08:44.033Z").toLocaleString());
+    assert.equal(updatedDisplay(h, missing), new Date("2026-07-01T00:05:00.000Z").toLocaleString());
     assert.equal(display(h, zero), "0");
     assert.equal(display(h, missing), "-");
     assert.equal(h.calls.http.length, 0);
@@ -2242,7 +2242,7 @@ test("Citations Updated displays existing zero and no-match records in local tim
     const synced = structuredClone(initial.items);
     synced["1:ZERO"].updatedAt = "2026-11-14T02:09:00.000Z";
     h.noteStore.receiveSyncedRecords(synced);
-    assert.equal(updatedDisplay(h, zero), "2026-11-13 21:09");
+    assert.equal(updatedDisplay(h, zero), new Date("2026-11-14T02:09:00.000Z").toLocaleString());
     assert.equal(h.calls.http.length, 0);
     assert.equal(h.calls.write.length, 0);
     assert.ok(h.calls.refresh > 0);
@@ -2285,8 +2285,8 @@ test("Citations Updated sorts by the instant across a repeated local DST hour an
     for (const [item, updatedAt] of records) {
       h.plugin.records[h.plugin.key(item)] = { ...seed(item).items[h.plugin.key(item)], updatedAt };
     }
-    assert.equal(updatedDisplay(h, earlier), "2026-11-01 01:50");
-    assert.equal(updatedDisplay(h, later), "2026-11-01 01:10");
+    assert.equal(updatedDisplay(h, earlier), new Date("2026-11-01T05:50:00.000Z").toLocaleString());
+    assert.equal(updatedDisplay(h, later), new Date("2026-11-01T06:10:00.000Z").toLocaleString());
     for (const locale of ["en-US", "zh-CN"]) {
       const collation = new Intl.Collator(locale, { numeric: false });
       const sorted = [unknown, earlier, later].sort((a, b) => nativeColumnCompare(
@@ -2309,10 +2309,10 @@ test("Citations Updated retains the previous time while pending or failed and ad
     await h.plugin.start();
     const update = h.plugin.updateItems([item]);
     await tick();
-    assert.equal(updatedDisplay(h, item), "2026-11-13 20:00");
+    assert.equal(updatedDisplay(h, item), new Date("2026-11-14T01:00:00.000Z").toLocaleString());
     gate.resolve(response(200, [resultFor(item, 17)]));
     await update;
-    assert.equal(updatedDisplay(h, item), "2026-11-13 21:00", "unchanged citation counts still count as a successful refresh");
+    assert.equal(updatedDisplay(h, item), new Date("2026-11-14T02:00:00.000Z").toLocaleString(), "unchanged citation counts still count as a successful refresh");
     const savedTime = h.plugin.cached(item).updatedAt;
     assert.equal(savedTime, "2026-11-14T02:00:00.000Z");
 
@@ -2321,7 +2321,7 @@ test("Citations Updated retains the previous time while pending or failed and ad
     await h.plugin.updateItems([item]);
     assert.equal(h.calls.alerts.length, 1);
     assert.equal(h.plugin.cached(item).updatedAt, savedTime);
-    assert.equal(updatedDisplay(h, item), "2026-11-13 21:00");
+    assert.equal(updatedDisplay(h, item), new Date("2026-11-14T02:00:00.000Z").toLocaleString());
     assert.equal(h.calls.write.length, 1);
     await h.plugin.stop();
   });
@@ -2336,7 +2336,7 @@ test("Citations Updated advances on confirmed no-match and manual linking but no
     await h.plugin.start();
     await h.plugin.updateItems([item]);
     assert.equal(display(h, item), "-");
-    assert.equal(updatedDisplay(h, item), "2026-11-13 20:15");
+    assert.equal(updatedDisplay(h, item), new Date("2026-11-14T01:15:01.100Z").toLocaleString());
     h.clock = Date.parse("2026-11-14T02:30:00.000Z");
     const id = paperID(2);
     h.onPrompt = ({ input }) => { input.value = id; return true; };
@@ -2344,13 +2344,13 @@ test("Citations Updated advances on confirmed no-match and manual linking but no
     h.respond = () => response(200, { ...resultFor(item, 0, id), title: "A manually chosen different title" });
     await h.plugin.linkItems([item]);
     assert.equal(display(h, item), "0");
-    assert.equal(updatedDisplay(h, item), "2026-11-13 21:30");
+    assert.equal(updatedDisplay(h, item), new Date("2026-11-14T02:30:00.000Z").toLocaleString());
     const before = h.notes.get(noteStorePath);
     h.clock = Date.parse("2026-11-14T03:30:00.000Z");
     h.onConfirm = () => false;
     await h.plugin.linkItems([item]);
     assert.equal(h.notes.get(noteStorePath), before);
-    assert.equal(updatedDisplay(h, item), "2026-11-13 21:30");
+    assert.equal(updatedDisplay(h, item), new Date("2026-11-14T02:30:00.000Z").toLocaleString());
     await h.plugin.stop();
   });
 });
