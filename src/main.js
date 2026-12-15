@@ -96,7 +96,8 @@
             menuType: "menuitem",
             onShowing: (event, context) => {
               context.menuElem.setAttribute("label", "Update citation count");
-              if (this.shortcutAvailable()) context.menuElem.setAttribute("acceltext", "⇧⌘U");
+              if (this.shortcutAvailable()) context.menuElem.setAttribute("acceltext", this.shortcutLabel);
+              else context.menuElem.removeAttribute?.("acceltext");
               context.setEnabled(!this.busy && !this.stopped && this.eligible(context.items).length > 0);
             },
             onCommand: (event, context) => {
@@ -126,20 +127,29 @@
       this.autoObserverID = this.Zotero.Notifier.registerObserver({
         notify: (event, type, ids, extraData) => this.observeImports(event, type, ids, extraData)
       }, ["item"], "semantic-scholar-imports");
-      if (this.Zotero.isMac) {
+      if (this.shortcutLabel) {
         for (const win of this.Zotero.getMainWindows()) this.attachWindow(win);
       }
     }
 
+    get shortcutLabel() {
+      if (this.Zotero.isMac) return "⇧⌘U";
+      if (this.Zotero.isWin) return "Ctrl+Shift+U";
+      return "";
+    }
+
     shortcutAvailable() {
-      return this.Zotero.isMac && !this.Zotero.Keys?.getCommand?.("U");
+      return !!this.shortcutLabel && !this.Zotero.Keys?.getCommand?.("U");
     }
 
     attachWindow(win) {
-      if (!this.Zotero.isMac || this.stopped || win.closed || this.shortcutWindows.has(win)) return;
+      if (!this.shortcutLabel || this.stopped || win.closed || this.shortcutWindows.has(win)) return;
       const listener = event => {
         if (event.key !== "U" && event.key !== "u") return;
-        if (!event.metaKey || !event.shiftKey || event.ctrlKey || event.altKey
+        const accelerator = this.Zotero.isMac
+          ? event.metaKey && !event.ctrlKey
+          : event.ctrlKey && !event.metaKey;
+        if (!accelerator || !event.shiftKey || event.altKey
           || event.repeat || event.defaultPrevented || event.isComposing) return;
         if (this.busy || this.stopped || this.Zotero.locked || !this.shortcutAvailable()) return;
         const pane = win.ZoteroPane;

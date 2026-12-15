@@ -7,7 +7,7 @@ A minimalist plugin for Zotero citation counts, powered exclusively by **Semanti
 - **Cited By** — citation counts in the item list, with numeric sorting.
 - **Citations Updated** — the last saved update time, using the same local date and time format as Zotero's Date Added and Date Modified columns.
 - **Automatic updates on import** — newly added papers are queued after a two-second quiet period; consecutive imports are combined. Synced items do not trigger new requests.
-- **Update citation count** — refresh one or more selected papers from the right-click **Semantic Scholar Citations** menu. On macOS, press **⌘⇧U** while the item list has focus.
+- **Update citation count** — refresh one or more selected papers from the right-click **Semantic Scholar Citations** menu. With the item list focused, press **Ctrl+Shift+U** on Windows or **⌘⇧U** on macOS.
 - **Link with record** — paste a Semantic Scholar paper link or ID and confirm the record to fetch its count once. Future updates search again; the link is not retained.
 - **Cross-device sync** — results are stored in a standalone **Semantic Scholar Citation Data** note and travel with normal Zotero data sync. Keep this note intact. Extra and bibliographic fields remain untouched.
 
