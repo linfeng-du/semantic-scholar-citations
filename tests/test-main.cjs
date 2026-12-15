@@ -1300,7 +1300,7 @@ test("subtitle queries retrieve candidates but verification always uses the full
 test("failed relevance lookups never convert old counts or times to a no-match result", async () => {
   const cases = [
     { status: 404, value: {}, attempts: 1 },
-    { status: 429, value: {}, attempts: 3 },
+    { status: 429, value: {}, attempts: 5 },
     { status: 401, value: {}, attempts: 1 },
     { status: 403, value: {}, attempts: 1 },
     { status: 503, value: {}, attempts: 3 },
@@ -1687,15 +1687,36 @@ test("persistent 429 retries a bounded number of times then stops the entire sel
   await h.plugin.start();
   const old = h.notes.get(noteStorePath);
   await h.plugin.updateItems([item, second]);
-  assert.equal(h.calls.http.length, 3);
+  const first = h.calls.http[0].time;
+  assert.deepEqual(h.calls.http.map(call => call.time - first), [0, 4000, 12000, 28000, 52000]);
   assert.ok(h.calls.http.every(call => call.method === "POST"));
-  assert.ok(h.calls.http[1].time - h.calls.http[0].time >= 5000);
-  assert.ok(h.calls.http[2].time - h.calls.http[1].time >= 10000);
   assert.equal(h.notes.get(noteStorePath), old);
   assert.equal(display(h, item), "45");
   assert.equal(h.calls.alerts.length, 1);
   assert.equal(h.plugin.busy, false);
   assert.equal(h.plugin.pending.size, 0);
+  h.respond = () => response(200, [resultFor(item, 46)]);
+  await h.plugin.updateItems([item]);
+  assert.ok(h.calls.http[5].time - h.calls.http[4].time >= 24000, "another click must respect the cooldown");
+  assert.equal(display(h, item), "46");
+  await h.plugin.stop();
+});
+
+test("the last 429 retry can recover the original request within one minute", async () => {
+  const h = makeHarness(), item = makeItem();
+  h.respond = (call, index) => {
+    h.clock += 1000;
+    return index < 4 ? response(429, {}) : response(200, [resultFor(item, 87)]);
+  };
+  await h.plugin.start();
+  const start = h.clock;
+  await h.plugin.updateItems([item]);
+  assert.equal(h.calls.http.length, 5);
+  assert.ok(h.calls.http.every(call => call.url === h.calls.http[0].url));
+  assert.ok(h.clock - start <= 60000);
+  assert.equal(display(h, item), "87");
+  assert.equal(h.calls.write.length, 1);
+  assert.equal(h.calls.alerts.length, 0);
   await h.plugin.stop();
 });
 
@@ -1714,11 +1735,125 @@ test("Retry-After controls retries, and a long server wait stops without sending
   const long = makeHarness();
   long.respond = () => response(429, {}, "120");
   await long.plugin.start();
+  const start = long.clock;
   await long.plugin.updateItems([item]);
   assert.equal(long.calls.http.length, 1);
   assert.equal(long.calls.write.length, 0);
   assert.equal(long.calls.alerts.length, 1);
+  await long.plugin.updateItems([item]);
+  assert.equal(long.calls.http.length, 1, "another click cannot bypass Retry-After");
+  assert.equal(long.clock, start, "do not wait for an unattainable deadline");
+  long.clock += 120000;
+  long.respond = () => response(200, [resultFor(item, 10)]);
+  await long.plugin.updateItems([item]);
+  assert.equal(display(long, item), "10");
   await long.plugin.stop();
+});
+
+test("an HTTP-date cooldown and a slow response leave only the remaining time for the retry", async () => {
+  const h = makeHarness(), item = makeItem();
+  await h.plugin.start();
+  const start = h.clock;
+  h.respond = (call, index) => {
+    if (!index) {
+      h.clock += 9000;
+      return response(429, {}, new Date(start + 55000).toUTCString());
+    }
+    h.clock += call.options.timeout;
+    throw new Error("timed out");
+  };
+  await h.plugin.updateItems([item]);
+  assert.equal(h.calls.http.length, 2);
+  const retry = h.calls.http[1];
+  assert.ok(retry.time >= start + 55000);
+  assert.ok(retry.options.timeout > 0 && retry.options.timeout <= 5000);
+  assert.ok(h.clock - start <= 60000);
+  assert.equal(h.calls.alerts.length, 1);
+  assert.equal(h.calls.write.length, 0);
+  await h.plugin.stop();
+});
+
+test("a timer waking after the deadline cannot send a late retry", async () => {
+  const h = makeHarness();
+  h.plugin.delay = async () => { h.clock += 61000; };
+  h.respond = () => response(429, {});
+  await h.plugin.start();
+  await h.plugin.updateItems([makeItem()]);
+  assert.equal(h.calls.http.length, 1);
+  assert.equal(h.calls.alerts.length, 1);
+  await h.plugin.stop();
+});
+
+test("a late response after mixed transient failures cannot overwrite a saved count", async () => {
+  const item = makeItem(), h = makeHarness({ initialNote: seed(item, 7) });
+  await h.plugin.start();
+  const saved = h.notes.get(noteStorePath);
+  h.respond = (call, index) => {
+    if (index === 0) return response(503, {}, "20");
+    if (index === 1) return response(429, {}, "35");
+    h.clock += 5001;
+    return response(200, [resultFor(item, 15)]);
+  };
+  await h.plugin.updateItems([item]);
+  assert.deepEqual(h.calls.http.map(call => call.options.timeout), [30000, 30000, 5000]);
+  assert.equal(h.notes.get(noteStorePath), saved);
+  assert.equal(h.calls.alerts.length, 1);
+  await h.plugin.stop();
+});
+
+test("a new import waits for a manual lookup's cooldown and receives a fresh retry budget", async () => {
+  const h = controlAutoTimers(makeHarness());
+  const item = h.addItem(makeItem("NEW"));
+  await h.plugin.start();
+  h.respond = () => response(429, {});
+  await h.plugin.updateItems([makeItem("OLD")]);
+  const last = h.clock;
+  h.respond = () => response(200, [resultFor(item, 17)]);
+  await h.notify("add", [item.id]);
+  await h.fireAutoTimer();
+  assert.equal(h.calls.http.at(-1).time - last, 24000);
+  assert.equal(display(h, item), "17");
+  assert.equal(h.calls.alerts.length, 1);
+  await h.plugin.stop();
+});
+
+test("batch and title retries share one budget including time spent on successful retries", async () => {
+  const h = makeHarness(), first = makeItem();
+  const second = makeItem("TITLE", { fields: { DOI: "", title: "Another research paper" } });
+  h.respond = (call, index) => {
+    if (index === 0) return response(429, {}, "40");
+    if (index === 1) {
+      h.clock += 8000;
+      return response(200, [resultFor(first, 36)]);
+    }
+    return response(429, {}, "14");
+  };
+  await h.plugin.start();
+  const start = h.clock;
+  await h.plugin.updateItems([first, second]);
+  assert.deepEqual(h.calls.http.map(call => call.method), ["POST", "POST", "GET"]);
+  assert.ok(h.clock - start <= 60000);
+  assert.equal(display(h, first), "36");
+  assert.equal(display(h, second), "");
+  assert.equal(h.calls.alerts.length, 1);
+  await h.plugin.stop();
+});
+
+test("ordinary title lookups can take more than a minute without consuming the retry budget", async () => {
+  const h = makeHarness();
+  const items = Array.from({ length: 5 }, (_, i) =>
+    makeItem("SLOW" + i, { fields: { DOI: "", title: "Paper number " + i } }));
+  h.respond = (call, index) => {
+    if (index === 4) return response(429, {});
+    h.clock += 16000;
+    return response(200, { data: [resultFor(items[Math.min(index, 4)], 18)] });
+  };
+  await h.plugin.start();
+  await h.plugin.updateItems(items);
+  assert.equal(h.calls.http.length, 6);
+  assert.ok(items.every(item => display(h, item) === "18"));
+  assert.equal(h.calls.alerts.length, 0);
+  await h.plugin.stop();
 });
 
 test("unrelated batch rejection, authorization failure and malformed responses stop without making up results", async () => {
@@ -1901,7 +2036,7 @@ test("completed batch chunks remain saved if a subsequent chunk is persistently 
     ? response(200, call.body.ids.map(id => byDOI.get(id))) : response(429, {});
   await h.plugin.start();
   await h.plugin.updateItems(items);
-  assert.equal(h.calls.http.length, 4);
+  assert.equal(h.calls.http.length, 6);
   const saved = JSON.parse(h.notes.get(noteStorePath)).items;
   assert.equal(Object.keys(saved).length, 500);
   assert.equal(saved["1:PART499"].count, 500);

@@ -45,6 +45,8 @@ An edit is one word insertion, deletion, or substitution. Exact matches take pri
 
 Identifier queries combine up to 500 IDs per request; title queries run individually. Requests run sequentially, at least 1.1 seconds apart. New imports wait for any active lookup. There is no periodic refresh or startup scan of existing papers.
 
+If Semantic Scholar rate-limits a request (HTTP 429), the plugin retries after 4, 8, 16 and 24 seconds, waiting longer if the server asks. All papers in one update share a **60-second retry budget**, including time spent on the affected requests. Ordinary batch processing can take longer. If the next retry cannot fit, the update stops and the cooldown still applies to the next click.
+
 ## Results
 
 `0` means zero citations; `-` means a completed lookup found no acceptable title match, with the reason reported. Unqueried papers remain blank. Ambiguity, invalid responses, and request failures preserve saved data. Per-paper failures are skipped; persistent service errors stop the run. Failed automatic lookups can be retried manually.

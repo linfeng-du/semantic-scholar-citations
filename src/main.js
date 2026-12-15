@@ -5,6 +5,9 @@
   const BATCH_FIELDS = "title,externalIds,citationCount";
   const SEARCH_FIELDS = "title,year,authors,citationCount";
   const API_KEY_PREF = "ssCitationColumn.apiKey";
+  const RETRY_BUDGET_MS = 60000;
+  const RATE_LIMIT_DELAYS = [4000, 8000, 16000, 24000];
+  const RATE_LIMIT_MESSAGE = "Semantic Scholar's rate limit was reached (429). Please try again later.";
   const validID = id => typeof id === "string" && /^[a-f0-9]{40}$/i.test(id);
 
   class SSCitationColumn {
@@ -24,6 +27,8 @@
       this.saveTask = Promise.resolve();
       this.now = deps.now || (() => Date.now());
       this.nextRequestAt = 0;
+      this.rateLimitUntil = 0;
+      this.retryBudgetMs = RETRY_BUDGET_MS;
       this.noteStore = deps.noteStore || new root.SSCitationNoteStore({
         Zotero: this.Zotero, match: this.match,
         setTimeout: this.setTimeout, clearTimeout: this.clearTimeout
@@ -340,6 +345,7 @@
       if (!selected.length) return;
       if (!automatic) for (const item of selected) this.autoImports.delete(item.id);
       this.busy = true;
+      this.retryBudgetMs = RETRY_BUDGET_MS;
       this.activeTask = this.updateSelected(selected, automatic);
       try { await this.activeTask; }
       catch (error) {
@@ -368,6 +374,7 @@
       const selected = this.eligible(items);
       if (selected.length !== 1) return;
       this.busy = true;
+      this.retryBudgetMs = RETRY_BUDGET_MS;
       // Native dialogs run a nested event loop. Publish the task first so
       // shutdown can wait for it even while the input dialog is still open.
       this.activeTask = Promise.resolve().then(() => this.linkSelected(selected[0]));
@@ -650,12 +657,24 @@
     }
 
     async request(method, path, body) {
-      for (let attempt = 0; attempt < 3; attempt++) {
+      // One retry budget per command, across all chunks and title lookups.
+      // Normal first-attempt successes never consume it.
+      const start = this.now();
+      const deadline = start + this.retryBudgetMs;
+      let retryAt = this.rateLimitUntil;
+      let failure = retryAt > start ? new Error(RATE_LIMIT_MESSAGE) : null;
+      for (let attempt = 0; ; attempt++) {
         this.checkRunning();
-        const wait = this.nextRequestAt - this.now();
-        if (wait > 0) await this.delay(wait);
+        const sendAt = Math.max(this.nextRequestAt, retryAt);
+        if (failure && sendAt >= deadline) throw failure;
+        let now = this.now();
+        while (now < sendAt) {
+          await this.delay(sendAt - now);
+          now = this.now();
+        }
         this.checkRunning();
-        this.nextRequestAt = this.now() + 1100;
+        if (failure && now >= deadline) throw failure;
+        this.nextRequestAt = now + 1100;
         const configuredKey = this.Zotero.Prefs.get(API_KEY_PREF);
         const apiKey = typeof configuredKey === "string" ? configuredKey.trim() : "";
         if (/[\r\n]/.test(apiKey)) {
@@ -670,7 +689,8 @@
               Accept: "application/json", ...(body ? { "Content-Type": "application/json" } : {}),
               ...(apiKey ? { "x-api-key": apiKey } : {})
             },
-            responseType: "json", successCodes: false, timeout: 30000,
+            responseType: "json", successCodes: false,
+            timeout: failure ? Math.min(30000, deadline - now) : 30000,
             errorDelayMax: 0, noRetryOnThrottle: true, anon: true, debug: false, followRedirects: false,
             cancellerReceiver: cancel => { this.cancelRequest = cancel; }
           });
@@ -678,6 +698,11 @@
         catch (error) { networkError = error; }
         finally { this.cancelRequest = null; }
         this.checkRunning();
+        const received = this.now();
+        if (failure) {
+          this.retryBudgetMs = Math.max(0, deadline - received);
+          if (received > deadline && xhr?.status !== 429) throw failure;
+        }
         if (xhr?.status === 200) return xhr.response;
         if (xhr?.status === 404 && method === "GET" && path.split("?")[0] !== "/paper/search") return null;
         const status = xhr?.status || 0;
@@ -700,20 +725,28 @@
             + (apiKey ? "Please check your S2 API Key in Preferences > Semantic Scholar."
               : "Please try again later or enter an S2 API Key in Preferences > Semantic Scholar."));
         }
-        const retryable = !!networkError || status === 0 || status === 429 || status >= 500;
         let retryAfter = 0;
         const header = xhr?.getResponseHeader?.("Retry-After");
         if (header) {
-          retryAfter = /^\d+(?:\.\d+)?$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - this.now();
+          retryAfter = /^\d+(?:\.\d+)?$/.test(header.trim())
+            ? Math.ceil(Number(header) * 1000) : Date.parse(header) - received;
           if (!Number.isFinite(retryAfter)) retryAfter = 0;
         }
-        if (retryable && attempt < 2 && retryAfter <= 60000) {
-          await this.delay(Math.max(5000 * (2 ** attempt), retryAfter));
-          continue;
+        if (status === 429) {
+          // Keep the cooldown across clicks even if this run cannot wait for it.
+          const pause = RATE_LIMIT_DELAYS[Math.min(attempt, RATE_LIMIT_DELAYS.length - 1)];
+          this.rateLimitUntil = received + Math.max(pause, retryAfter);
+          failure = new Error(RATE_LIMIT_MESSAGE);
+          if (attempt >= RATE_LIMIT_DELAYS.length) throw failure;
+          retryAt = this.rateLimitUntil;
         }
-        if (status === 429) throw new Error("Semantic Scholar's rate limit was reached (429). Please try again later.");
-        throw new Error("The Semantic Scholar request failed" + (status ? " (" + status + ")" : " (network unavailable or request timed out)")
-          + ".");
+        else {
+          const retryable = !!networkError || status === 0 || status >= 500;
+          failure = new Error("The Semantic Scholar request failed"
+            + (status ? " (" + status + ")" : " (network unavailable or request timed out)") + ".");
+          if (!retryable || attempt >= 2) throw failure;
+          retryAt = received + Math.max(5000 * (2 ** attempt), retryAfter);
+        }
       }
     }
 
