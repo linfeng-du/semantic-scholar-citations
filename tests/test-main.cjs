@@ -2114,16 +2114,20 @@ test("citation submenu keeps batch updating available and linking limited to one
 
 function shortcutHarness(platform) {
   const isMac = platform === "macOS", isWin = platform === "Windows";
-  const h = makeHarness(), listeners = new Set();
+  const h = makeHarness(), listeners = new Map();
   const win = {
     selected: [], Zotero_Tabs: { selectedType: "library" },
     ZoteroPane: { itemsView: { id: "item-tree-main-default" }, getSelectedItems: () => win.selected },
     document: { activeElement: { id: "item-tree-main-default" } },
-    addEventListener(type, fn) { if (type === "keydown") listeners.add(fn); },
-    removeEventListener(type, fn) { if (type === "keydown") listeners.delete(fn); }
+    addEventListener(type, fn, capture = false) {
+      if (type === "keydown") listeners.set(fn, capture);
+    },
+    removeEventListener(type, fn, capture = false) {
+      if (type === "keydown" && capture === listeners.get(fn)) listeners.delete(fn);
+    }
   };
   Object.assign(h.plugin.Zotero, { isMac, isWin, getMainWindows: () => [win] });
-  function press(overrides = {}) {
+  function press(overrides = {}, stopsAtTarget = false) {
     let prevented = false, stopped = false;
     const event = {
       target: win.document.activeElement, currentTarget: win, key: "U",
@@ -2133,7 +2137,9 @@ function shortcutHarness(platform) {
       stopPropagation() { stopped = true; },
       ...overrides
     };
-    for (const fn of listeners) fn(event);
+    for (const [fn, capture] of listeners) {
+      if (capture || !stopsAtTarget) fn(event);
+    }
     assert.equal(prevented, stopped, "only handled keys should stop propagation");
     return prevented;
   }
@@ -2202,6 +2208,59 @@ for (const [platform, label] of [["macOS", "⇧⌘U"], ["Windows", "Ctrl+Shift+U
     await h.plugin.stop();
   });
 }
+
+test("Windows receives Ctrl+Shift+U before a child can stop propagation", async () => {
+  const { h, win, press, listeners } = shortcutHarness("Windows");
+  const item = makeItem();
+  win.selected = [item];
+  h.respond = () => response(200, [resultFor(item, 16)]);
+  await h.plugin.start();
+  assert.equal(press({ code: "KeyU" }, true), true);
+  await tick();
+  assert.equal(display(h, item), "16");
+  assert.equal(h.calls.http.length, 1);
+  await h.plugin.stop();
+  assert.equal(listeners.size, 0);
+});
+
+test("Windows recognizes the U key and focused rows even with a retargeted event", async () => {
+  const { h, win, press } = shortcutHarness("Windows");
+  const item = makeItem(), row = { id: "row-42" };
+  const view = win.ZoteroPane.itemsView, table = win.document.activeElement;
+  view.domEl = { contains: node => node === table || node === row };
+  win.selected = [item];
+  h.respond = () => response(200, [resultFor(item, 27)]);
+  await h.plugin.start();
+  assert.equal(press({ key: "Unidentified", code: "KeyU" }), true);
+  await tick();
+  win.document.activeElement = row;
+  assert.equal(press({ originalTarget: row, target: view.domEl }), true);
+  await tick();
+  win.document.activeElement = win.document.documentElement = { id: "main-window" };
+  assert.equal(press({ originalTarget: row }), true);
+  await tick();
+  assert.equal(display(h, item), "27");
+  assert.equal(h.calls.http.length, 3);
+  await h.plugin.stop();
+});
+
+test("Windows leaves editors, other panes and composing keystrokes alone", async () => {
+  const { h, win, press } = shortcutHarness("Windows");
+  const input = { closest: selector => selector.includes("input") ? input : null };
+  const editor = { isContentEditable: true };
+  const table = win.document.activeElement;
+  win.ZoteroPane.itemsView.domEl = { contains: node => [input, editor, table].includes(node) };
+  win.selected = [makeItem()];
+  await h.plugin.start();
+  assert.equal(press({ key: "Process", code: "KeyU", isComposing: true }), false);
+  assert.equal(press({ originalTarget: input }), false);
+  for (const focus of [input, editor, { id: "collection-tree" }, { id: "search-field" }]) {
+    win.document.activeElement = focus;
+    assert.equal(press({ originalTarget: table, target: table }), false);
+  }
+  assert.equal(h.calls.http.length, 0);
+  await h.plugin.stop();
+});
 
 test("Linux leaves both shortcut combinations unbound", async () => {
   const { h, win, listeners, press } = shortcutHarness("Linux");

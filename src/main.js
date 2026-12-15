@@ -142,10 +142,29 @@
       return !!this.shortcutLabel && !this.Zotero.Keys?.getCommand?.("U");
     }
 
+    itemListFocused(win, event, view) {
+      if (!view || win.Zotero_Tabs?.selectedType !== "library") return false;
+      const doc = win.document, focus = doc.activeElement;
+      if (!this.Zotero.isWin) {
+        return !!view.id && focus?.id === view.id && event.target?.id === view.id;
+      }
+      // Zotero can focus a row or retarget the event to a surrounding XUL element.
+      // Keep inline editors and popup controls out of the list shortcut.
+      const controls = 'input, textarea, select, textbox, [role="textbox"], menupopup, panel, dialog, iframe, browser';
+      if ([focus, event.originalTarget, event.target].some(node =>
+        node?.isContentEditable || node?.closest?.(controls))) return false;
+      const tree = view.domEl || doc.getElementById?.(view.id);
+      const inList = node => !!node && ((view.id && node.id === view.id) || tree?.contains(node));
+      if (inList(focus)) return true;
+      if (focus && focus !== doc.body && focus !== doc.documentElement) return false;
+      return inList(event.originalTarget || event.target);
+    }
+
     attachWindow(win) {
       if (!this.shortcutLabel || this.stopped || win.closed || this.shortcutWindows.has(win)) return;
       const listener = event => {
-        if (event.key !== "U" && event.key !== "u") return;
+        if (event.key !== "U" && event.key !== "u"
+          && !(this.Zotero.isWin && event.code === "KeyU")) return;
         const accelerator = this.Zotero.isMac
           ? event.metaKey && !event.ctrlKey
           : event.ctrlKey && !event.metaKey;
@@ -153,23 +172,22 @@
           || event.repeat || event.defaultPrevented || event.isComposing) return;
         if (this.busy || this.stopped || this.Zotero.locked || !this.shortcutAvailable()) return;
         const pane = win.ZoteroPane;
-        const viewID = pane?.itemsView?.id;
-        if (win.Zotero_Tabs?.selectedType !== "library" || !viewID
-          || win.document.activeElement?.id !== viewID || event.target?.id !== viewID) return;
+        if (!this.itemListFocused(win, event, pane?.itemsView)) return;
         const items = pane.getSelectedItems();
         if (!this.eligible(items).length) return;
         event.preventDefault();
         event.stopPropagation();
         void this.updateItems(items).catch(error => this.Zotero.logError(error));
       };
-      win.addEventListener("keydown", listener);
+      // On Windows, handle the shortcut before the item tree consumes keydown.
+      win.addEventListener("keydown", listener, !!this.Zotero.isWin);
       this.shortcutWindows.set(win, listener);
     }
 
     detachWindow(win) {
       const listener = this.shortcutWindows.get(win);
       if (!listener) return;
-      win.removeEventListener("keydown", listener);
+      win.removeEventListener("keydown", listener, !!this.Zotero.isWin);
       this.shortcutWindows.delete(win);
     }
 
