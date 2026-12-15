@@ -3,8 +3,8 @@ var pluginScope;
 
 function install() {}
 function uninstall() {}
-function onMainWindowLoad() {}
-function onMainWindowUnload() {}
+function onMainWindowLoad({ window }) { runtime?.attachWindow(window); }
+function onMainWindowUnload({ window }) { runtime?.detachWindow(window); }
 
 async function startup({ id, rootURI }) {
   await Zotero.initializationPromise;

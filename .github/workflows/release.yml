@@ -13,7 +13,7 @@ on:
 jobs:
   release:
     if: github.event_name == 'workflow_dispatch' || github.event.created
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     permissions:
@@ -32,13 +32,11 @@ jobs:
           node tests/test-matching.cjs
           node tests/test-main.cjs
           node tests/test-note-store.cjs
-      - name: Build and verify the archived 1.0.1 package
-        run: |
-          /usr/bin/python3 scripts/build.py
-          echo '38912508d574fa1dbcc28833e18eb9a2ef7d3c63f12fb34f789f2ccfab4e92a7  dist/semantic-scholar-citations-1.0.1.xpi' | shasum -a 256 -c -
+      - name: Build XPI and update manifest
+        run: python3 scripts/build.py
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$TAG" "dist/semantic-scholar-citations-${TAG#v}.xpi" \
+          gh release create "$TAG" "dist/semantic-scholar-citations-${TAG#v}.xpi" dist/updates.json \
             --verify-tag --notes-from-tag --title "$TAG"

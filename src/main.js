@@ -20,6 +20,7 @@
       this.autoTimer = null;
       this.autoTask = null;
       this.autoObserverID = null;
+      this.shortcutWindows = new Map();
       this.saveTask = Promise.resolve();
       this.now = deps.now || (() => Date.now());
       this.nextRequestAt = 0;
@@ -90,6 +91,7 @@
             menuType: "menuitem",
             onShowing: (event, context) => {
               context.menuElem.setAttribute("label", "Update citation count");
+              if (this.shortcutAvailable()) context.menuElem.setAttribute("acceltext", "⇧⌘U");
               context.setEnabled(!this.busy && !this.stopped && this.eligible(context.items).length > 0);
             },
             onCommand: (event, context) => {
@@ -119,6 +121,41 @@
       this.autoObserverID = this.Zotero.Notifier.registerObserver({
         notify: (event, type, ids, extraData) => this.observeImports(event, type, ids, extraData)
       }, ["item"], "semantic-scholar-imports");
+      if (this.Zotero.isMac) {
+        for (const win of this.Zotero.getMainWindows()) this.attachWindow(win);
+      }
+    }
+
+    shortcutAvailable() {
+      return this.Zotero.isMac && !this.Zotero.Keys?.getCommand?.("U");
+    }
+
+    attachWindow(win) {
+      if (!this.Zotero.isMac || this.stopped || win.closed || this.shortcutWindows.has(win)) return;
+      const listener = event => {
+        if (event.key !== "U" && event.key !== "u") return;
+        if (!event.metaKey || !event.shiftKey || event.ctrlKey || event.altKey
+          || event.repeat || event.defaultPrevented || event.isComposing) return;
+        if (this.busy || this.stopped || this.Zotero.locked || !this.shortcutAvailable()) return;
+        const pane = win.ZoteroPane;
+        const viewID = pane?.itemsView?.id;
+        if (win.Zotero_Tabs?.selectedType !== "library" || !viewID
+          || win.document.activeElement?.id !== viewID || event.target?.id !== viewID) return;
+        const items = pane.getSelectedItems();
+        if (!this.eligible(items).length) return;
+        event.preventDefault();
+        event.stopPropagation();
+        void this.updateItems(items).catch(error => this.Zotero.logError(error));
+      };
+      win.addEventListener("keydown", listener);
+      this.shortcutWindows.set(win, listener);
+    }
+
+    detachWindow(win) {
+      const listener = this.shortcutWindows.get(win);
+      if (!listener) return;
+      win.removeEventListener("keydown", listener);
+      this.shortcutWindows.delete(win);
     }
 
     importable(item) {
@@ -699,6 +736,7 @@
 
     async stop() {
       this.stopped = true;
+      for (const win of this.shortcutWindows.keys()) this.detachWindow(win);
       if (this.autoObserverID) this.Zotero.Notifier.unregisterObserver(this.autoObserverID);
       this.autoObserverID = null;
       if (this.autoTimer !== null) this.clearTimeout(this.autoTimer);

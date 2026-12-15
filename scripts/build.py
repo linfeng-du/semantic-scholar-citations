@@ -1,4 +1,4 @@
-"""Build a Zotero XPI using only the Python standard library."""
+"""Build a Zotero XPI and its GitHub Release update manifest."""
 
 from pathlib import Path
 import hashlib
@@ -49,8 +49,24 @@ def main():
             if archive.read(name) != data:
                 raise RuntimeError(f"Archive content differs: {name}")
 
-    print(f"Built {target.relative_to(ROOT)}")
-    print(f"SHA256: {hashlib.sha256(target.read_bytes()).hexdigest()}")
+    zotero = manifest["applications"]["zotero"]
+    releases, suffix, extra = zotero["update_url"].rpartition("/latest/download/updates.json")
+    if not suffix or extra or not releases.startswith("https://github.com/") or not releases.endswith("/releases"):
+        raise ValueError("Expected a GitHub Releases update URL")
+    digest = hashlib.sha256(target.read_bytes()).hexdigest()
+    update = {
+        "version": version,
+        "update_link": f"{releases}/download/v{version}/{target.name}",
+        "update_hash": f"sha256:{digest}",
+        "applications": {"zotero": {
+            "strict_min_version": zotero["strict_min_version"],
+            "strict_max_version": zotero["strict_max_version"],
+        }},
+    }
+    updates = {"addons": {zotero["id"]: {"updates": [update]}}}
+    (OUTPUT / "updates.json").write_text(json.dumps(updates, indent=2) + "\n", encoding="utf-8")
+    print(f"Built {target.relative_to(ROOT)} and dist/updates.json")
+    print(f"SHA256: {digest}")
 
 
 if __name__ == "__main__":

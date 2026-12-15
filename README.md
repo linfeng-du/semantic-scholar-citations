@@ -7,7 +7,7 @@ A minimalist plugin for Zotero citation counts, powered exclusively by **Semanti
 - **Cited By** — citation counts in the item list, with numeric sorting.
 - **Citations Updated** — the last saved update time, using the same local date and time format as Zotero's Date Added and Date Modified columns.
 - **Automatic updates on import** — newly added papers are queued after a two-second quiet period; consecutive imports are combined. Synced items do not trigger new requests.
-- **Update citation count** — refresh one or multiple selected papers from the right-click **Semantic Scholar Citations** menu.
+- **Update citation count** — refresh one or more selected papers from the right-click **Semantic Scholar Citations** menu. On macOS, press **⌘⇧U** while the item list has focus.
 - **Link with record** — paste a Semantic Scholar paper link or ID and confirm the record to fetch its count once. Future updates search again; the link is not retained.
 - **Cross-device sync** — results are stored in a standalone **Semantic Scholar Citation Data** note and travel with normal Zotero data sync. Keep this note intact. Extra and bibliographic fields remain untouched.
 
@@ -15,9 +15,11 @@ A minimalist plugin for Zotero citation counts, powered exclusively by **Semanti
 
 Requires **Zotero 10**.
 
-1. Download the `.xpi` from this repository's **Releases**.
+1. Download the `.xpi` from the [latest release](https://github.com/linfeng-du/semantic-scholar-citations/releases/latest).
 2. In Zotero, choose **Tools → Plugins → gear menu → Install Plugin From File…**.
 3. Import papers, or select existing papers and choose **Semantic Scholar Citations → Update citation count**. Enable the columns from the column header menu if needed.
+
+**Upgrading from 1.0.0 or 1.0.1?** Install the latest `.xpi` once using the steps above. Starting with 1.0.2, Zotero can update the plugin from GitHub Releases automatically or via **Tools → Plugins → gear menu → Check for Updates**.
 
 The only optional setting is **Preferences → Semantic Scholar → S2 API Key:**. Without a key, requests use anonymous access. Both modes are subject to Semantic Scholar's rate limits. Keys stay in each device's local settings.
 
@@ -60,4 +62,6 @@ node tests/test-note-store.cjs
 python3 scripts/build.py
 ```
 
-The build creates `dist/semantic-scholar-citations-<version>.xpi`. Upload that file as a Release asset. The tests simulate Zotero; no live library or API key is needed. Plugin upgrades are installed manually; automatic release updates are not configured.
+Tests simulate Zotero and require no library or API key. The build creates an `.xpi` and a matching `updates.json` in `dist/`.
+
+To publish, bump the version in `src/manifest.json` and push an annotated `vX.Y.Z` tag on that commit. GitHub Actions checks the version, runs the tests and publishes both files in a GitHub Release using the tag message as release notes.

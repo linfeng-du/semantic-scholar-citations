@@ -1977,6 +1977,100 @@ test("citation submenu keeps batch updating available and linking limited to one
   assert.equal(submenuState(h, 1, [item]).enabled, false);
 });
 
+function shortcutHarness(isMac = true) {
+  const h = makeHarness(), listeners = new Set();
+  const win = {
+    selected: [], Zotero_Tabs: { selectedType: "library" },
+    ZoteroPane: { itemsView: { id: "item-tree-main-default" }, getSelectedItems: () => win.selected },
+    document: { activeElement: { id: "item-tree-main-default" } },
+    addEventListener(type, fn) { if (type === "keydown") listeners.add(fn); },
+    removeEventListener(type, fn) { if (type === "keydown") listeners.delete(fn); }
+  };
+  Object.assign(h.plugin.Zotero, { isMac, getMainWindows: () => [win] });
+  function press(overrides = {}) {
+    let prevented = false, stopped = false;
+    const event = {
+      target: win.document.activeElement, currentTarget: win, key: "U",
+      metaKey: true, shiftKey: true, ctrlKey: false, altKey: false, repeat: false,
+      defaultPrevented: false,
+      preventDefault() { prevented = this.defaultPrevented = true; },
+      stopPropagation() { stopped = true; },
+      ...overrides
+    };
+    for (const fn of listeners) fn(event);
+    assert.equal(prevented, stopped, "only handled keys should stop propagation");
+    return prevented;
+  }
+  return { h, win, listeners, press };
+}
+
+test("macOS Command-Shift-U updates the current single or multiple selection once per press", async () => {
+  const { h, win, listeners, press } = shortcutHarness();
+  const first = makeItem(), second = makeItem("SECOND", { fields: { DOI: "10.1000/second" } });
+  await h.plugin.start();
+  assert.equal(listeners.size, 1);
+  h.plugin.attachWindow(win);
+  assert.equal(listeners.size, 1);
+  win.selected = [first];
+  assert.equal(submenuState(h, 0, win.selected).acceltext, "⇧⌘U");
+  h.respond = () => response(200, [resultFor(first, 11)]);
+  assert.equal(press(), true);
+  assert.equal(press(), false, "ignore the shortcut during an update");
+  await tick();
+  assert.equal(display(h, first), "11");
+  win.document.activeElement.id = win.ZoteroPane.itemsView.id = "item-tree-main-recentlyRead";
+  win.selected = [first, makeItem("NOTE", { regular: false }), second];
+  h.respond = () => response(200, [resultFor(first, 12), resultFor(second, 23, paperID(2))]);
+  assert.equal(press({ key: "u" }), true);
+  await tick();
+  assert.deepEqual(h.calls.http.map(call => call.body.ids), [
+    ["DOI:10.1000/attention"], ["DOI:10.1000/attention", "DOI:10.1000/second"]
+  ]);
+  assert.deepEqual([display(h, first), display(h, second)], ["12", "23"]);
+  h.plugin.detachWindow(win);
+  assert.equal(listeners.size, 0);
+  h.plugin.attachWindow(win);
+  assert.equal(listeners.size, 1);
+  await h.plugin.stop();
+  assert.equal(listeners.size, 0);
+});
+
+test("the shortcut leaves other keys, tabs, editors and ineligible selections alone", async () => {
+  const { h, win, press } = shortcutHarness();
+  await h.plugin.start();
+  assert.equal(press(), false);
+  win.selected = [makeItem("NOTE", { regular: false })];
+  assert.equal(press(), false);
+  win.selected = [makeItem()];
+  for (const keys of [{ key: "S" }, { shiftKey: false }, { metaKey: false }, { ctrlKey: true },
+    { altKey: true }, { repeat: true }, { isComposing: true }, { defaultPrevented: true }]) {
+    assert.equal(press(keys), false, JSON.stringify(keys));
+  }
+  h.plugin.Zotero.locked = true;
+  assert.equal(press(), false);
+  h.plugin.Zotero.locked = false;
+  h.plugin.Zotero.Keys = { getCommand: key => key === "U" ? "sync" : undefined };
+  assert.equal(press(), false);
+  assert.equal(submenuState(h, 0, win.selected).acceltext, undefined);
+  h.plugin.Zotero.Keys = undefined;
+  win.Zotero_Tabs.selectedType = "reader";
+  assert.equal(press(), false);
+  win.Zotero_Tabs.selectedType = "library";
+  win.document.activeElement = { id: "quick-search", localName: "input" };
+  assert.equal(press(), false);
+  await tick();
+  assert.equal(h.calls.http.length, 0);
+  await h.plugin.stop();
+});
+
+test("other platforms leave Command-Shift-U unbound", async () => {
+  const { h, win, press } = shortcutHarness(false);
+  win.selected = [makeItem()];
+  await h.plugin.start();
+  assert.equal(press(), false);
+  await h.plugin.stop();
+});
+
 test("canceling either record-link dialog leaves saved data unchanged", async () => {
   for (const stage of ["input", "confirmation"]) {
     const item = makeItem();
